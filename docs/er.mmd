@@ -1,0 +1,117 @@
+erDiagram
+    users ||--o| doctors : profile
+    users ||--o{ auth_sessions : sessions
+    specialties ||--o{ doctors : specialty
+    specialties ||--o{ specialty_services : permits
+    services ||--o{ specialty_services : available
+    doctors ||--o{ doctor_schedules : works
+    offices ||--o{ doctor_schedules : hosts
+    doctor_schedules ||--o{ appointments : contains
+    patients ||--o{ appointments : books
+    appointments ||--o| medical_records : protocol
+    medical_records ||--o{ diagnoses : includes
+    diseases ||--o{ diagnoses : classifies
+    appointments ||--o{ appointment_services : includes
+    services ||--o{ appointment_services : provided
+    appointments ||--o| invoices : billed
+    invoices ||--o| payments : paid
+    users ||--o{ payments : registers
+    users o|--o{ audit_log : changes
+    users {
+      int id PK
+      varchar login UK
+      text password_hash
+      text role
+      boolean is_active
+    }
+    doctors {
+      int id PK
+      int user_id FK,UK
+      int specialty_id FK
+    }
+    patients {
+      int id PK
+      varchar full_name
+      date date_of_birth
+      varchar phone
+      varchar passport UK
+    }
+    specialties {
+      int id PK
+      varchar name UK
+    }
+    offices {
+      int id PK
+      varchar number UK
+      smallint floor
+    }
+    services {
+      int id PK
+      varchar code UK
+      varchar name
+      numeric current_price
+      boolean is_active
+    }
+    specialty_services {
+      int specialty_id PK,FK
+      int service_id PK,FK
+    }
+    doctor_schedules {
+      int id PK
+      int doctor_id FK
+      int office_id FK
+      timestamptz starts_at
+      timestamptz ends_at
+      boolean is_open
+    }
+    appointments {
+      int id PK
+      int schedule_id FK
+      int patient_id FK
+      timestamptz starts_at
+      timestamptz ends_at
+      text status
+      text reason_for_visit
+      timestamptz actual_started_at
+      timestamptz actual_completed_at
+    }
+    medical_records {
+      int id PK
+      int appointment_id FK,UK
+      text complaints
+      text examination
+      text conclusion
+      text recommendations
+    }
+    diseases {
+      int id PK
+      varchar code UK
+      varchar name
+    }
+    diagnoses {
+      int id PK
+      int medical_record_id FK
+      int disease_id FK
+      boolean is_primary
+    }
+    appointment_services {
+      int id PK
+      int appointment_id FK
+      int service_id FK
+      int quantity
+      numeric unit_price
+    }
+    invoices {
+      int id PK
+      int appointment_id FK,UK
+      text invoice_number UK
+      numeric total_amount
+      text status
+    }
+    payments {
+      int id PK
+      int invoice_id FK,UK
+      numeric amount
+      text method
+      int created_by FK
+    }
