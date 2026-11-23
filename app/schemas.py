@@ -27,3 +27,28 @@ class User(Model):
 class Doctor(Model):
     user_id: int = Field(gt=0)
     specialty_id: int = Field(gt=0)
+
+
+class Specialty(Model):
+    name: str = Field(min_length=1, max_length=150)
+    description: str | None = None
+
+
+class Office(Model):
+    number: str = Field(min_length=1, max_length=20)
+    floor: int = Field(ge=-32768, le=32767)
+    description: str | None = None
+
+
+class Service(Model):
+    code: str = Field(min_length=1, max_length=30)
+    name: str = Field(min_length=1, max_length=255)
+    current_price: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    description: str | None = None
+    is_active: bool = True
+
+
+class Disease(Model):
+    code: str = Field(min_length=1, max_length=20)
+    name: str = Field(min_length=1, max_length=255)
+    description: str | None = None
