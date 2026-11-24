@@ -1,6 +1,8 @@
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import JSONResponse
 import psycopg2 as psycopg
+from psycopg2 import sql
+from app import schemas as S
 from app.db import connect
 
 app = FastAPI(title='МИС — амбулаторная клиника', version='1.0.0',
@@ -29,3 +31,44 @@ def database_error(request, exc):
 def health(db=Depends(database)):
     db.execute('SELECT 1')
     return {'status': 'ok'}
+
+
+# Typed CRUD endpoints for seven real entities; SQL identifiers are drawn from this fixed map.
+ENTITIES = {'patients': S.Patient, 'users': S.User, 'doctors': S.Doctor, 'specialties': S.Specialty,
+            'offices': S.Office, 'services': S.Service, 'diseases': S.Disease}
+
+
+def register_entity(entity, model, current_user, allow):
+    columns = 'id,login,full_name,role,is_active,created_at' if entity == 'users' else '*'
+
+    def list_rows(limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+                  search: str = Query('', max_length=200), sort: str = 'id', descending: bool = False,
+                  u=Depends(current_user), db=Depends(database)):
+        if entity == 'users':
+            allow(u, 'admin')
+        if entity == 'patients':
+            allow(u, 'admin', 'registrar')
+        sortable = {'id'} | (set(model.model_fields) - {'password', 'description'})
+        if sort not in sortable:
+            raise HTTPException(422, 'Неизвестное поле сортировки')
+        conditions, params = [], []
+        search_column = 'full_name' if entity in ('patients','users') else 'name' if entity in ('specialties','services','diseases') else 'number' if entity == 'offices' else None
+        if search and search_column:
+            conditions.append(sql.SQL('{} ILIKE %s').format(sql.Identifier(search_column)))
+            params.append('%' + search + '%')
+        where = sql.SQL(' WHERE ') + sql.SQL(' AND ').join(conditions) if conditions else sql.SQL('')
+        query = sql.SQL('SELECT {} FROM {}{} ORDER BY {} {} LIMIT %s OFFSET %s').format(
+            sql.SQL(columns), sql.Identifier(entity), where, sql.Identifier(sort), sql.SQL('DESC' if descending else 'ASC'))
+        return db.execute(query, (*params, limit, offset)).fetchall()
+
+    def get_row(ident: int, u=Depends(current_user), db=Depends(database)):
+        if entity == 'users':
+            allow(u, 'admin')
+        if entity == 'patients' and u['role'] == 'doctor':
+            if not db.execute("SELECT 1 FROM v_appointments a JOIN doctors d ON d.id=a.doctor_id "
+                              "WHERE a.patient_id=%s AND d.user_id=%s AND a.status<>'cancelled' LIMIT 1", (ident,u['id'])).fetchone():
+                raise HTTPException(403, 'Пациент не записан к вам')
+        row = db.execute(sql.SQL('SELECT {} FROM {} WHERE id=%s').format(sql.SQL(columns),sql.Identifier(entity)),(ident,)).fetchone()
+        if not row:
+            raise HTTPException(404, 'Объект не найден')
+        return row
