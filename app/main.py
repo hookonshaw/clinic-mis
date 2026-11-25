@@ -2,6 +2,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import JSONResponse
 import psycopg2 as psycopg
 from psycopg2 import sql
+from psycopg2.extras import Json as Jsonb
 from app import schemas as S
 from app.db import connect
 
@@ -12,6 +13,13 @@ app = FastAPI(title='МИС — амбулаторная клиника', versio
 def database():
     with connect() as db:
         yield db
+
+
+def execute(db, action, payload):
+    result = db.execute('SELECT clinic.execute(%s,%s) AS result', (action, Jsonb(payload))).fetchone()['result']
+    # Commit BEFORE sending HTTP response, including deferred integrity checks.
+    db.commit()
+    return result
 
 
 @app.exception_handler(psycopg.Error)
@@ -38,7 +46,7 @@ ENTITIES = {'patients': S.Patient, 'users': S.User, 'doctors': S.Doctor, 'specia
             'offices': S.Office, 'services': S.Service, 'diseases': S.Disease}
 
 
-def register_entity(entity, model, current_user, allow):
+def register_entity(entity, model, current_user, allow, hash_password):
     columns = 'id,login,full_name,role,is_active,created_at' if entity == 'users' else '*'
 
     def list_rows(limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
@@ -72,3 +80,12 @@ def register_entity(entity, model, current_user, allow):
         if not row:
             raise HTTPException(404, 'Объект не найден')
         return row
+
+    def create(data: model, u=Depends(current_user), db=Depends(database)):
+        values = data.model_dump(mode='json')
+        if entity == 'users':
+            values['password_hash'] = hash_password(values.pop('password'))
+        return execute(db,'entity.create',{'entity':entity,'data':values})
+
+    def delete(ident: int, u=Depends(current_user), db=Depends(database)):
+        return execute(db,'entity.delete',{'entity':entity,'id':ident})
