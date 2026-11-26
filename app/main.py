@@ -1,5 +1,7 @@
+from typing import get_args
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import JSONResponse
+from pydantic import create_model
 import psycopg2 as psycopg
 from psycopg2 import sql
 from psycopg2.extras import Json as Jsonb
@@ -20,6 +22,10 @@ def execute(db, action, payload):
     # Commit BEFORE sending HTTP response, including deferred integrity checks.
     db.commit()
     return result
+
+
+def body(model):
+    return model.model_dump(mode='json', exclude_unset=True)
 
 
 @app.exception_handler(psycopg.Error)
@@ -47,6 +53,8 @@ ENTITIES = {'patients': S.Patient, 'users': S.User, 'doctors': S.Doctor, 'specia
 
 
 def register_entity(entity, model, current_user, allow, hash_password):
+    patch_model = create_model(model.__name__ + 'Patch', __base__=S.Model,
+                               **{name: (field.annotation | None, None) for name, field in model.model_fields.items()})
     columns = 'id,login,full_name,role,is_active,created_at' if entity == 'users' else '*'
 
     def list_rows(limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
@@ -86,6 +94,29 @@ def register_entity(entity, model, current_user, allow, hash_password):
         if entity == 'users':
             values['password_hash'] = hash_password(values.pop('password'))
         return execute(db,'entity.create',{'entity':entity,'data':values})
+
+    def update(ident: int, data: patch_model, u=Depends(current_user), db=Depends(database)):
+        values = body(data)
+        # Revalidate through the create model, preserving its field constraints.
+        for key, value in values.items():
+            field = model.model_fields[key]
+            if value is None and type(None) not in get_args(field.annotation):
+                raise HTTPException(422, f'{key} не может быть пустым')
+        old = db.execute(sql.SQL('SELECT * FROM {} WHERE id=%s').format(sql.Identifier(entity)),(ident,)).fetchone()
+        if not old:
+            raise HTTPException(404, 'Объект не найден')
+        merged = {k: old.get(k) for k in model.model_fields if k != 'password'}
+        if entity == 'users':
+            merged['password'] = values.get('password', 'validation-placeholder')
+        merged.update(values)
+        try:
+            validated = model.model_validate(merged).model_dump(mode='json')
+        except ValueError:
+            raise HTTPException(422, 'Некорректные значения полей')
+        values = {k: validated[k] for k in values}
+        if entity == 'users' and 'password' in values:
+            values['password_hash'] = hash_password(values.pop('password'))
+        return execute(db,'entity.update',{'entity':entity,'id':ident,'data':values})
 
     def delete(ident: int, u=Depends(current_user), db=Depends(database)):
         return execute(db,'entity.delete',{'entity':entity,'id':ident})
