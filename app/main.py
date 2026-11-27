@@ -7,6 +7,7 @@ from psycopg2 import sql
 from psycopg2.extras import Json as Jsonb
 from app import schemas as S
 from app.db import connect
+from app.security import hash_password, verify_password, token_hash
 
 app = FastAPI(title='МИС — амбулаторная клиника', version='1.0.0',
               description='Система сотрудников. Время передаётся с часовым поясом. Документация: /docs.')
@@ -52,7 +53,7 @@ ENTITIES = {'patients': S.Patient, 'users': S.User, 'doctors': S.Doctor, 'specia
             'offices': S.Office, 'services': S.Service, 'diseases': S.Disease}
 
 
-def register_entity(entity, model, current_user, allow, hash_password):
+def register_entity(entity, model, current_user, allow):
     patch_model = create_model(model.__name__ + 'Patch', __base__=S.Model,
                                **{name: (field.annotation | None, None) for name, field in model.model_fields.items()})
     columns = 'id,login,full_name,role,is_active,created_at' if entity == 'users' else '*'
