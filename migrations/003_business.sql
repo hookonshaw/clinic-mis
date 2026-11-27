@@ -16,6 +16,22 @@ CREATE FUNCTION has_debt(pid integer) RETURNS boolean LANGUAGE sql STABLE AS $$
  SELECT EXISTS (SELECT 1 FROM invoices i JOIN appointments a ON a.id=i.appointment_id
  WHERE a.patient_id=pid AND i.status='unpaid')
 $$;
+CREATE FUNCTION audit_changes() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ INSERT INTO audit_log(entity_type,entity_id,operation,old_data,new_data,actor_user_id,reason)
+ VALUES(TG_TABLE_NAME,coalesce(NEW.id,OLD.id),TG_OP,
+ CASE WHEN TG_OP<>'INSERT' THEN to_jsonb(OLD) END,
+ CASE WHEN TG_OP<>'DELETE' THEN to_jsonb(NEW) END,actor_id(),
+ nullif(current_setting('clinic.reason',true),''));
+ RETURN coalesce(NEW,OLD);
+END $$;
+CREATE TRIGGER audit_appointments AFTER INSERT OR UPDATE OR DELETE ON appointments
+ FOR EACH ROW EXECUTE FUNCTION audit_changes();
+CREATE TRIGGER audit_schedules AFTER INSERT OR UPDATE OR DELETE ON doctor_schedules
+ FOR EACH ROW EXECUTE FUNCTION audit_changes();
+CREATE TRIGGER audit_invoices AFTER INSERT OR UPDATE OR DELETE ON invoices
+ FOR EACH ROW EXECUTE FUNCTION audit_changes();
+
 CREATE FUNCTION guard_schedule() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
@@ -91,6 +107,135 @@ BEGIN
 END $$;
 CREATE TRIGGER guard_appointment BEFORE INSERT OR UPDATE ON appointments
  FOR EACH ROW EXECUTE FUNCTION guard_appointment();
+
+CREATE FUNCTION guard_content() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE apid integer; ap appointments; sid integer;
+BEGIN
+ IF TG_TABLE_NAME='medical_records' THEN
+  apid:=coalesce(NEW.appointment_id,OLD.appointment_id);
+  IF TG_OP='UPDATE' AND NEW.appointment_id<>OLD.appointment_id THEN
+   RAISE EXCEPTION 'Связь протокола неизменяема' USING ERRCODE='23514';
+  END IF;
+ ELSIF TG_TABLE_NAME='diagnoses' THEN
+  SELECT appointment_id INTO apid FROM medical_records WHERE id=coalesce(NEW.medical_record_id,OLD.medical_record_id);
+  IF TG_OP='UPDATE' AND NEW.medical_record_id<>OLD.medical_record_id THEN
+   RAISE EXCEPTION 'Связь диагноза неизменяема' USING ERRCODE='23514';
+  END IF;
+ ELSE
+  apid:=coalesce(NEW.appointment_id,OLD.appointment_id);
+  IF TG_OP='UPDATE' AND (NEW.appointment_id,NEW.service_id,NEW.unit_price)
+    IS DISTINCT FROM (OLD.appointment_id,OLD.service_id,OLD.unit_price) THEN
+   RAISE EXCEPTION 'Цена и связь услуги неизменяемы' USING ERRCODE='23514';
+  END IF;
+  IF TG_OP='INSERT' THEN
+   SELECT d.specialty_id INTO sid FROM appointments a JOIN doctor_schedules s ON s.id=a.schedule_id
+    JOIN doctors d ON d.id=s.doctor_id WHERE a.id=apid;
+   IF NOT EXISTS(SELECT 1 FROM services v JOIN specialty_services ss ON ss.service_id=v.id
+    WHERE v.id=NEW.service_id AND v.is_active AND ss.specialty_id=sid) THEN
+    RAISE EXCEPTION 'Услуга недоступна специальности врача' USING ERRCODE='23514';
+   END IF;
+   SELECT current_price INTO NEW.unit_price FROM services WHERE id=NEW.service_id;
+  END IF;
+ END IF;
+ SELECT * INTO STRICT ap FROM appointments WHERE id=apid;
+ IF ap.status<>'in_progress' THEN
+  RAISE EXCEPTION 'Медицинские данные меняются только во время приёма' USING ERRCODE='23514';
+ END IF;
+ IF TG_TABLE_NAME='medical_records' AND TG_OP='UPDATE' THEN NEW.updated_at:=clock_timestamp(); END IF;
+ RETURN coalesce(NEW,OLD);
+END $$;
+CREATE TRIGGER guard_record BEFORE INSERT OR UPDATE OR DELETE ON medical_records FOR EACH ROW EXECUTE FUNCTION guard_content();
+CREATE TRIGGER guard_diagnosis BEFORE INSERT OR UPDATE OR DELETE ON diagnoses FOR EACH ROW EXECUTE FUNCTION guard_content();
+CREATE TRIGGER guard_service BEFORE INSERT OR UPDATE OR DELETE ON appointment_services FOR EACH ROW EXECUTE FUNCTION guard_content();
+
+CREATE FUNCTION check_completion() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE ap appointments; mr medical_records; expected numeric;
+BEGIN
+ SELECT * INTO ap FROM appointments WHERE id=NEW.id;
+ IF ap.status='completed' THEN
+  SELECT * INTO mr FROM medical_records WHERE appointment_id=ap.id;
+  IF mr.id IS NULL OR nullif(btrim(mr.complaints),'') IS NULL OR nullif(btrim(mr.conclusion),'') IS NULL
+   OR (SELECT count(*) FROM diagnoses WHERE medical_record_id=mr.id AND is_primary)<>1 THEN
+   RAISE EXCEPTION 'Не заполнен протокол или основной диагноз' USING ERRCODE='23514';
+  END IF;
+  SELECT sum(quantity*unit_price) INTO expected FROM appointment_services WHERE appointment_id=ap.id;
+  IF expected IS NULL OR NOT EXISTS(SELECT 1 FROM invoices WHERE appointment_id=ap.id AND total_amount=expected) THEN
+   RAISE EXCEPTION 'Нет корректного счёта или услуг' USING ERRCODE='23514';
+  END IF;
+ END IF;
+ RETURN NULL;
+END $$;
+CREATE CONSTRAINT TRIGGER completed_consistency AFTER INSERT OR UPDATE ON appointments
+ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION check_completion();
+
+CREATE FUNCTION guard_invoice() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE expected numeric;
+BEGIN
+ IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Счёт удалять нельзя' USING ERRCODE='23514'; END IF;
+ IF TG_OP='UPDATE' THEN
+  IF (NEW.appointment_id,NEW.invoice_number,NEW.total_amount,NEW.issued_at)
+   IS DISTINCT FROM (OLD.appointment_id,OLD.invoice_number,OLD.total_amount,OLD.issued_at)
+   OR OLD.status='paid' OR NEW.status<>'paid'
+   OR NOT EXISTS(SELECT 1 FROM payments WHERE invoice_id=NEW.id AND amount=NEW.total_amount) THEN
+   RAISE EXCEPTION 'Недопустимое изменение счёта' USING ERRCODE='23514';
+  END IF;
+ ELSE
+  SELECT sum(quantity*unit_price) INTO expected FROM appointment_services WHERE appointment_id=NEW.appointment_id;
+  IF NEW.status<>'unpaid' OR expected IS DISTINCT FROM NEW.total_amount OR
+   NOT EXISTS(SELECT 1 FROM appointments WHERE id=NEW.appointment_id AND status='completed') THEN
+   RAISE EXCEPTION 'Счёт не соответствует завершённому приёму' USING ERRCODE='23514';
+  END IF;
+ END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER guard_invoice BEFORE INSERT OR UPDATE OR DELETE ON invoices FOR EACH ROW EXECUTE FUNCTION guard_invoice();
+CREATE FUNCTION guard_payment() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF TG_OP<>'INSERT' THEN RAISE EXCEPTION 'Платёж неизменяем' USING ERRCODE='23514'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM invoices WHERE id=NEW.invoice_id AND status='unpaid' AND total_amount=NEW.amount)
+ OR NEW.created_by IS DISTINCT FROM actor_id() THEN
+  RAISE EXCEPTION 'Сумма неверна или счёт уже оплачен' USING ERRCODE='23514';
+ END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER guard_payment BEFORE INSERT OR UPDATE OR DELETE ON payments FOR EACH ROW EXECUTE FUNCTION guard_payment();
+CREATE FUNCTION settle_invoice() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ UPDATE invoices SET status='paid' WHERE id=NEW.invoice_id;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER settle_invoice AFTER INSERT ON payments FOR EACH ROW EXECUTE FUNCTION settle_invoice();
+
+CREATE FUNCTION guard_user() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF OLD.role='admin' AND OLD.is_active AND (NOT NEW.is_active OR NEW.role<>'admin')
+  AND NOT EXISTS(SELECT 1 FROM users WHERE role='admin' AND is_active AND id<>OLD.id) THEN
+  RAISE EXCEPTION 'Нельзя отключить последнего администратора' USING ERRCODE='23514';
+ END IF;
+ IF TG_OP='UPDATE' AND EXISTS(SELECT 1 FROM doctors WHERE user_id=OLD.id) THEN
+  IF NEW.role<>'doctor' THEN RAISE EXCEPTION 'Роль связанного врача неизменяема' USING ERRCODE='23514'; END IF;
+  IF NOT NEW.is_active AND OLD.is_active AND EXISTS (
+   SELECT 1 FROM appointments a JOIN doctor_schedules s ON s.id=a.schedule_id
+   JOIN doctors d ON d.id=s.doctor_id WHERE d.user_id=OLD.id
+   AND a.status IN ('scheduled','in_progress')) THEN
+   RAISE EXCEPTION 'Сначала обработайте открытые записи врача' USING ERRCODE='23514';
+  END IF;
+ END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER guard_user BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION guard_user();
+CREATE FUNCTION guard_doctor() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM users WHERE id=NEW.user_id AND role='doctor') THEN
+  RAISE EXCEPTION 'Учётная запись должна иметь роль doctor' USING ERRCODE='23514';
+ END IF;
+ IF TG_OP='UPDATE' AND (NEW.user_id,NEW.specialty_id) IS DISTINCT FROM (OLD.user_id,OLD.specialty_id)
+  AND EXISTS(SELECT 1 FROM doctor_schedules WHERE doctor_id=OLD.id) THEN
+  RAISE EXCEPTION 'Данные врача с расписанием менять нельзя' USING ERRCODE='23514';
+ END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER guard_doctor BEFORE INSERT OR UPDATE ON doctors FOR EACH ROW EXECUTE FUNCTION guard_doctor();
 
 -- The single write entry point: app role has EXECUTE, but no direct table DML.
 CREATE FUNCTION execute(action text, p jsonb) RETURNS jsonb
