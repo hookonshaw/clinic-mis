@@ -1,6 +1,8 @@
+import secrets
 from typing import get_args
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import create_model
 import psycopg2 as psycopg
 from psycopg2 import sql
@@ -11,11 +13,28 @@ from app.security import hash_password, verify_password, token_hash
 
 app = FastAPI(title='МИС — амбулаторная клиника', version='1.0.0',
               description='Система сотрудников. Время передаётся с часовым поясом. Документация: /docs.')
+bearer = HTTPBearer(auto_error=False)
+# Equal-cost password verification for unknown users.
+DUMMY_HASH = hash_password(secrets.token_urlsafe(24))
 
 
 def database():
     with connect() as db:
         yield db
+
+
+def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(bearer), db=Depends(database)):
+    if not credentials:
+        raise HTTPException(401, 'Требуется вход', headers={'WWW-Authenticate': 'Bearer'})
+    user = db.execute('SELECT u.id,u.login,u.full_name,u.role,u.is_active FROM users u '
+                      'JOIN auth_sessions s ON s.user_id=u.id '
+                      'WHERE s.token_hash=%s AND s.expires_at>clock_timestamp() AND u.is_active',
+                      (token_hash(credentials.credentials),)).fetchone()
+    if not user:
+        raise HTTPException(401, 'Сессия истекла или недействительна', headers={'WWW-Authenticate': 'Bearer'})
+    db.execute("SELECT set_config('clinic.actor_id',%s,true)", (str(user['id']),))
+    return user
+
 
 
 def execute(db, action, payload):
@@ -46,6 +65,31 @@ def database_error(request, exc):
 def health(db=Depends(database)):
     db.execute('SELECT 1')
     return {'status': 'ok'}
+
+
+@app.post('/auth/login', tags=['Доступ'])
+def login(data: S.Login, db=Depends(database)):
+    u = db.execute('SELECT * FROM users WHERE lower(login)=lower(%s)', (data.login,)).fetchone()
+    valid = verify_password(data.password, u['password_hash'] if u else DUMMY_HASH)
+    if not valid or not u or not u['is_active']:
+        raise HTTPException(401, 'Неверный логин или пароль')
+    token = secrets.token_urlsafe(32)
+    db.execute('DELETE FROM auth_sessions WHERE expires_at<clock_timestamp()')
+    db.execute("INSERT INTO auth_sessions VALUES(%s,%s,clock_timestamp()+interval '8 hours')", (token_hash(token), u['id']))
+    db.commit()
+    return {'access_token': token, 'token_type': 'bearer', 'expires_in': 28800}
+
+
+@app.post('/auth/logout', tags=['Доступ'])
+def logout(credentials=Depends(bearer), u=Depends(current_user), db=Depends(database)):
+    db.execute('DELETE FROM auth_sessions WHERE token_hash=%s', (token_hash(credentials.credentials),))
+    db.commit()
+    return {'ok': True}
+
+
+@app.get('/auth/me', tags=['Доступ'])
+def me(u=Depends(current_user)):
+    return u
 
 
 # Typed CRUD endpoints for seven real entities; SQL identifiers are drawn from this fixed map.

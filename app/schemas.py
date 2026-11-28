@@ -8,6 +8,11 @@ class Model(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
 
 
+class Login(Model):
+    login: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=1, max_length=1024)
+
+
 class Patient(Model):
     full_name: str = Field(min_length=1, max_length=255)
     date_of_birth: date
