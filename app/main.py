@@ -36,6 +36,10 @@ def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(bear
     return user
 
 
+def allow(user, *roles):
+    if user['role'] not in roles:
+        raise HTTPException(403, 'Недостаточно прав')
+
 
 def execute(db, action, payload):
     result = db.execute('SELECT clinic.execute(%s,%s) AS result', (action, Jsonb(payload))).fetchone()['result']
@@ -97,7 +101,7 @@ ENTITIES = {'patients': S.Patient, 'users': S.User, 'doctors': S.Doctor, 'specia
             'offices': S.Office, 'services': S.Service, 'diseases': S.Disease}
 
 
-def register_entity(entity, model, current_user, allow):
+def register_entity(entity, model):
     patch_model = create_model(model.__name__ + 'Patch', __base__=S.Model,
                                **{name: (field.annotation | None, None) for name, field in model.model_fields.items()})
     columns = 'id,login,full_name,role,is_active,created_at' if entity == 'users' else '*'
@@ -165,3 +169,27 @@ def register_entity(entity, model, current_user, allow):
 
     def delete(ident: int, u=Depends(current_user), db=Depends(database)):
         return execute(db,'entity.delete',{'entity':entity,'id':ident})
+
+    for path, endpoint, methods in [('',list_rows,['GET']),('/{ident}',get_row,['GET']),('',create,['POST']),('/{ident}',update,['PATCH']),('/{ident}',delete,['DELETE'])]:
+        app.add_api_route('/'+entity+path,endpoint,methods=methods,tags=[entity],name=f'{entity}_{methods[0]}')
+
+
+for entity, model in ENTITIES.items():
+    register_entity(entity,model)
+
+
+@app.get('/ui/options', tags=['Интерфейс'])
+def ui_options(u=Depends(current_user), db=Depends(database)):
+    doctors = db.execute(
+        "SELECT d.id,d.user_id,d.specialty_id,u.full_name,s.name AS specialty_name,u.is_active "
+        "FROM doctors d JOIN users u ON u.id=d.user_id JOIN specialties s ON s.id=d.specialty_id "
+        "WHERE u.is_active AND (%s<>'doctor' OR u.id=%s) ORDER BY u.full_name,d.id",
+        (u['role'],u['id'])).fetchall()
+    services = db.execute(
+        "SELECT s.*,coalesce(array_agg(ss.specialty_id) FILTER (WHERE ss.specialty_id IS NOT NULL), "
+        "ARRAY[]::integer[]) AS specialty_ids FROM services s "
+        "LEFT JOIN specialty_services ss ON ss.service_id=s.id GROUP BY s.id ORDER BY s.name,s.id").fetchall()
+    return {'doctors':doctors,
+            'offices':db.execute('SELECT id,number,floor FROM offices ORDER BY number,id').fetchall(),
+            'services':services,
+            'diseases':db.execute('SELECT id,code,name FROM diseases ORDER BY code,id').fetchall()}
