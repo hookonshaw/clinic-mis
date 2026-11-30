@@ -1,3 +1,4 @@
+from datetime import datetime
 import secrets
 from typing import get_args
 from fastapi import Depends, FastAPI, HTTPException, Query
@@ -176,6 +177,63 @@ def register_entity(entity, model):
 
 for entity, model in ENTITIES.items():
     register_entity(entity,model)
+
+
+@app.put('/specialties/{specialty_id}/services/{service_id}',tags=['Услуги'])
+def link_service(specialty_id: int, service_id: int, u=Depends(current_user), db=Depends(database)):
+    return execute(db,'service.link',{'specialty_id':specialty_id,'service_id':service_id})
+
+
+@app.delete('/specialties/{specialty_id}/services/{service_id}',tags=['Услуги'])
+def unlink_service(specialty_id: int, service_id: int, u=Depends(current_user), db=Depends(database)):
+    return execute(db,'service.unlink',{'specialty_id':specialty_id,'service_id':service_id})
+
+
+@app.get('/specialty-services',tags=['Услуги'])
+def linked_services(u=Depends(current_user),db=Depends(database)):
+    return db.execute('SELECT * FROM specialty_services ORDER BY specialty_id,service_id').fetchall()
+
+
+@app.post('/schedules',tags=['Расписание'])
+def schedule_create(data:S.Schedule,u=Depends(current_user),db=Depends(database)):
+    return execute(db,'schedule.create',body(data))
+
+
+@app.patch('/schedules/{ident}',tags=['Расписание'])
+def schedule_update(ident:int,data:S.SchedulePatch,u=Depends(current_user),db=Depends(database)):
+    return execute(db,'schedule.update',{'id':ident,**body(data)})
+
+
+@app.delete('/schedules/{ident}',tags=['Расписание'])
+def schedule_delete(ident:int,u=Depends(current_user),db=Depends(database)):
+    return execute(db,'schedule.delete',{'id':ident})
+
+
+def check_period(start, end):
+    if start.utcoffset() is None or end.utcoffset() is None or end <= start:
+        raise HTTPException(422,'Укажите корректный период с часовым поясом')
+    if (end-start).days > 366:
+        raise HTTPException(422,'Максимальный период — 366 дней')
+
+
+@app.get('/schedules',tags=['Расписание'])
+def schedules(from_at:datetime,to_at:datetime,doctor_id:int|None=None,
+              limit:int=Query(50,ge=1,le=200),offset:int=Query(0,ge=0),u=Depends(current_user),db=Depends(database)):
+    check_period(from_at,to_at)
+    return db.execute('SELECT s.* FROM doctor_schedules s JOIN doctors d ON d.id=s.doctor_id '
+                      "WHERE starts_at<%s AND ends_at>%s AND (%s::integer IS NULL OR s.doctor_id=%s) "
+                      "AND (%s<>'doctor' OR d.user_id=%s) ORDER BY starts_at,s.id LIMIT %s OFFSET %s",
+                      (to_at,from_at,doctor_id,doctor_id,u['role'],u['id'],limit,offset)).fetchall()
+
+
+@app.get('/schedules/{ident}/slots',tags=['Расписание'])
+def slots(ident:int,u=Depends(current_user),db=Depends(database)):
+    return db.execute("SELECT t AS starts_at,t+interval '20 minutes' AS ends_at FROM doctor_schedules s "
+                      "JOIN doctors d ON d.id=s.doctor_id JOIN users u ON u.id=d.user_id "
+                      "CROSS JOIN LATERAL generate_series(s.starts_at,s.ends_at-interval '20 minutes',interval '20 minutes') t "
+                      "WHERE s.id=%s AND s.is_open AND u.is_active AND t>clock_timestamp() "
+                      "AND NOT EXISTS(SELECT 1 FROM appointments a WHERE a.schedule_id=s.id AND a.status<>'cancelled' "
+                      "AND tstzrange(a.starts_at,a.ends_at,'[)') && tstzrange(t,t+interval '20 minutes','[)')) ORDER BY t",(ident,)).fetchall()
 
 
 @app.get('/ui/options', tags=['Интерфейс'])

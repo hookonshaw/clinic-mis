@@ -8,6 +8,16 @@ class Model(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
 
 
+class Timed(Model):
+    @model_validator(mode='after')
+    def timezone_required(self):
+        for name in ('starts_at', 'ends_at'):
+            value = getattr(self, name, None)
+            if value is not None and value.utcoffset() is None:
+                raise ValueError(f'{name}: укажите часовой пояс, например +03:00')
+        return self
+
+
 class Login(Model):
     login: str = Field(min_length=1, max_length=100)
     password: str = Field(min_length=1, max_length=1024)
@@ -57,3 +67,18 @@ class Disease(Model):
     code: str = Field(min_length=1, max_length=20)
     name: str = Field(min_length=1, max_length=255)
     description: str | None = None
+
+
+class Schedule(Timed):
+    doctor_id: int = Field(gt=0)
+    office_id: int = Field(gt=0)
+    starts_at: datetime
+    ends_at: datetime
+
+
+class SchedulePatch(Timed):
+    doctor_id: int | None = Field(default=None, gt=0)
+    office_id: int | None = Field(default=None, gt=0)
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+    is_open: bool | None = None
