@@ -1,0 +1,14 @@
+{
+  "period": {
+    "from": "2026-11-13 14:40:00+03:00",
+    "to": "2026-11-20 14:40:01+03:00",
+    "limit": 200,
+    "offset": 0
+  },
+  "index_bytes": "6209536",
+  "bulk_insert_ms": {
+    "before": 3.991,
+    "after": 12.126
+  },
+  "note": "Insert benchmark uses a temporary copy without clinical triggers; it isolates index maintenance."
+}

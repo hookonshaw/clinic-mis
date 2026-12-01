@@ -1,0 +1,7 @@
+query,phase,median_ms,shared_hit_blocks,shared_read_blocks
+01_appointments.sql,before,5.375,1399,0
+02_debt.sql,before,1.692,1337,0
+03_services.sql,before,15.291,1845,0
+01_appointments.sql,after,0.612,1118,0
+02_debt.sql,after,0.401,474,0
+03_services.sql,after,9.584,517,0
