@@ -82,3 +82,19 @@ class SchedulePatch(Timed):
     starts_at: datetime | None = None
     ends_at: datetime | None = None
     is_open: bool | None = None
+
+
+class Booking(Timed):
+    schedule_id: int = Field(gt=0)
+    patient_id: int = Field(gt=0)
+    starts_at: datetime
+    reason_for_visit: str | None = Field(default=None, max_length=2000)
+
+
+class Reason(Model):
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+class Move(Reason, Timed):
+    schedule_id: int = Field(gt=0)
+    starts_at: datetime

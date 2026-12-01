@@ -236,6 +236,43 @@ def slots(ident:int,u=Depends(current_user),db=Depends(database)):
                       "AND tstzrange(a.starts_at,a.ends_at,'[)') && tstzrange(t,t+interval '20 minutes','[)')) ORDER BY t",(ident,)).fetchall()
 
 
+@app.post('/appointments',tags=['Записи'])
+def book(data:S.Booking,u=Depends(current_user),db=Depends(database)):
+    return execute(db,'appointment.book',body(data))
+
+
+@app.get('/appointments',tags=['Записи'])
+def appointments(from_at:datetime,to_at:datetime,status:str|None=None,patient_id:int|None=None,
+                 doctor_id:int|None=None,descending:bool=False,limit:int=Query(50,ge=1,le=200),
+                 offset:int=Query(0,ge=0),u=Depends(current_user),db=Depends(database)):
+    check_period(from_at,to_at)
+    query = sql.SQL("SELECT a.* FROM v_appointments a JOIN doctors d ON d.id=a.doctor_id "
+                    "WHERE a.starts_at>=%s AND a.starts_at<%s AND (%s::text IS NULL OR a.status=%s) "
+                    "AND (%s::integer IS NULL OR a.patient_id=%s) AND (%s::integer IS NULL OR a.doctor_id=%s) "
+                    "AND (%s<>'doctor' OR d.user_id=%s) ORDER BY a.starts_at {},a.id LIMIT %s OFFSET %s").format(sql.SQL('DESC' if descending else 'ASC'))
+    return db.execute(query,(from_at,to_at,status,status,patient_id,patient_id,doctor_id,doctor_id,u['role'],u['id'],limit,offset)).fetchall()
+
+
+@app.post('/appointments/{ident}/cancel',tags=['Записи'])
+def cancel(ident:int,data:S.Reason,u=Depends(current_user),db=Depends(database)):
+    return execute(db,'appointment.cancel',{'appointment_id':ident,**body(data)})
+
+
+@app.post('/appointments/{ident}/move',tags=['Записи'])
+def move(ident:int,data:S.Move,u=Depends(current_user),db=Depends(database)):
+    return execute(db,'appointment.move',{'appointment_id':ident,**body(data)})
+
+
+def simple_action(action):
+    def endpoint(ident:int,u=Depends(current_user),db=Depends(database)):
+        return execute(db,'appointment.'+action,{'appointment_id':ident})
+    return endpoint
+
+
+for action in ('start','complete','no_show'):
+    app.add_api_route('/appointments/{ident}/'+action,simple_action(action),methods=['POST'],tags=['Приём'],name=action)
+
+
 @app.get('/ui/options', tags=['Интерфейс'])
 def ui_options(u=Depends(current_user), db=Depends(database)):
     doctors = db.execute(
