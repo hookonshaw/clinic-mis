@@ -98,3 +98,16 @@ class Reason(Model):
 class Move(Reason, Timed):
     schedule_id: int = Field(gt=0)
     starts_at: datetime
+
+
+class Record(Model):
+    complaints: str | None = None
+    examination: str | None = None
+    conclusion: str | None = None
+    recommendations: str | None = None
+
+
+class Diagnosis(Model):
+    disease_id: int = Field(gt=0)
+    is_primary: bool = False
+    description: str | None = None

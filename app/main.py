@@ -273,6 +273,21 @@ for action in ('start','complete','no_show'):
     app.add_api_route('/appointments/{ident}/'+action,simple_action(action),methods=['POST'],tags=['Приём'],name=action)
 
 
+@app.put('/appointments/{ident}/record',tags=['Приём'])
+def save_record(ident:int,data:S.Record,u=Depends(current_user),db=Depends(database)):
+    return execute(db,'record.save',{'appointment_id':ident,**body(data)})
+
+
+@app.post('/appointments/{ident}/diagnoses',tags=['Приём'])
+def add_diagnosis(ident:int,data:S.Diagnosis,u=Depends(current_user),db=Depends(database)):
+    return execute(db,'diagnosis.add',{'appointment_id':ident,**body(data)})
+
+
+@app.delete('/appointments/{ident}/diagnoses/{diagnosis_id}',tags=['Приём'])
+def remove_diagnosis(ident:int,diagnosis_id:int,u=Depends(current_user),db=Depends(database)):
+    return execute(db,'diagnosis.remove',{'appointment_id':ident,'diagnosis_id':diagnosis_id})
+
+
 @app.get('/ui/options', tags=['Интерфейс'])
 def ui_options(u=Depends(current_user), db=Depends(database)):
     doctors = db.execute(
