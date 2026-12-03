@@ -111,3 +111,8 @@ class Diagnosis(Model):
     disease_id: int = Field(gt=0)
     is_primary: bool = False
     description: str | None = None
+
+
+class VisitService(Model):
+    service_id: int = Field(gt=0)
+    quantity: int = Field(gt=0, le=1000)

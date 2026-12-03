@@ -288,6 +288,47 @@ def remove_diagnosis(ident:int,diagnosis_id:int,u=Depends(current_user),db=Depen
     return execute(db,'diagnosis.remove',{'appointment_id':ident,'diagnosis_id':diagnosis_id})
 
 
+@app.put('/appointments/{ident}/services',tags=['Приём'])
+def add_service(ident:int,data:S.VisitService,u=Depends(current_user),db=Depends(database)):
+    return execute(db,'service.add',{'appointment_id':ident,**body(data)})
+
+
+@app.delete('/appointments/{ident}/services/{service_id}',tags=['Приём'])
+def remove_service(ident:int,service_id:int,u=Depends(current_user),db=Depends(database)):
+    return execute(db,'service.remove',{'appointment_id':ident,'service_id':service_id})
+
+
+def record_details(db,appointment_id):
+    record = db.execute('SELECT * FROM medical_records WHERE appointment_id=%s',(appointment_id,)).fetchone()
+    if not record:
+        raise HTTPException(404,'Протокол не найден')
+    record['diagnoses'] = db.execute('SELECT d.*,v.code,v.name FROM diagnoses d JOIN diseases v ON v.id=d.disease_id '
+                                    'WHERE medical_record_id=%s ORDER BY is_primary DESC,d.id',(record['id'],)).fetchall()
+    record['services'] = db.execute('SELECT x.*,s.name FROM appointment_services x JOIN services s ON s.id=x.service_id '
+                                    'WHERE appointment_id=%s ORDER BY x.id',(appointment_id,)).fetchall()
+    return record
+
+
+@app.get('/appointments/{ident}/record',tags=['Приём'])
+def get_record(ident:int,u=Depends(current_user),db=Depends(database)):
+    allow(u,'doctor')
+    if not db.execute("SELECT 1 FROM v_appointments a JOIN doctors d ON d.id=a.doctor_id "
+                      "WHERE a.id=%s AND d.user_id=%s AND a.status IN ('in_progress','completed')",(ident,u['id'])).fetchone():
+        raise HTTPException(403,'Приём недоступен')
+    return record_details(db,ident)
+
+
+@app.get('/patients/{ident}/history',tags=['Приём'])
+def history(ident:int,limit:int=Query(50,ge=1,le=200),offset:int=Query(0,ge=0),u=Depends(current_user),db=Depends(database)):
+    allow(u,'doctor')
+    if not db.execute("SELECT 1 FROM v_appointments a JOIN doctors d ON d.id=a.doctor_id "
+                      "WHERE a.patient_id=%s AND d.user_id=%s AND a.status IN ('in_progress','completed') LIMIT 1",(ident,u['id'])).fetchone():
+        raise HTTPException(403,'Медицинская история недоступна')
+    visits = db.execute("SELECT id,starts_at,doctor_name FROM v_appointments WHERE patient_id=%s AND status='completed' "
+                        'ORDER BY starts_at DESC,id DESC LIMIT %s OFFSET %s',(ident,limit,offset)).fetchall()
+    return [{**visit,'record':record_details(db,visit['id'])} for visit in visits]
+
+
 @app.get('/ui/options', tags=['Интерфейс'])
 def ui_options(u=Depends(current_user), db=Depends(database)):
     doctors = db.execute(
