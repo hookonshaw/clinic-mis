@@ -329,6 +329,26 @@ def history(ident:int,limit:int=Query(50,ge=1,le=200),offset:int=Query(0,ge=0),u
     return [{**visit,'record':record_details(db,visit['id'])} for visit in visits]
 
 
+@app.get('/invoices',tags=['Оплата'])
+def invoices(status:str|None=None,patient_id:int|None=None,limit:int=Query(50,ge=1,le=200),offset:int=Query(0,ge=0),
+             u=Depends(current_user),db=Depends(database)):
+    allow(u,'admin','registrar')
+    return db.execute('SELECT * FROM v_invoice_balances WHERE (%s::text IS NULL OR status=%s) '
+                      'AND (%s::integer IS NULL OR patient_id=%s) ORDER BY issued_at DESC,id DESC LIMIT %s OFFSET %s',
+                      (status,status,patient_id,patient_id,limit,offset)).fetchall()
+
+
+@app.post('/invoices/{ident}/pay',tags=['Оплата'])
+def pay(ident:int,data:S.Payment,u=Depends(current_user),db=Depends(database)):
+    return execute(db,'invoice.pay',{'invoice_id':ident,**body(data)})
+
+
+@app.get('/payments',tags=['Оплата'])
+def payments(limit:int=Query(50,ge=1,le=200),offset:int=Query(0,ge=0),u=Depends(current_user),db=Depends(database)):
+    allow(u,'admin','registrar')
+    return db.execute('SELECT * FROM payments ORDER BY paid_at DESC,id DESC LIMIT %s OFFSET %s',(limit,offset)).fetchall()
+
+
 @app.get('/ui/options', tags=['Интерфейс'])
 def ui_options(u=Depends(current_user), db=Depends(database)):
     doctors = db.execute(

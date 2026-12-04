@@ -116,3 +116,8 @@ class Diagnosis(Model):
 class VisitService(Model):
     service_id: int = Field(gt=0)
     quantity: int = Field(gt=0, le=1000)
+
+
+class Payment(Model):
+    amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    method: Literal['cash', 'card']
