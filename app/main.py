@@ -1,4 +1,5 @@
 from datetime import datetime
+from pathlib import Path
 import secrets
 from typing import get_args
 from fastapi import Depends, FastAPI, HTTPException, Query
@@ -15,6 +16,7 @@ from app.security import hash_password, verify_password, token_hash
 app = FastAPI(title='МИС — амбулаторная клиника', version='1.0.0',
               description='Система сотрудников. Время передаётся с часовым поясом. Документация: /docs.')
 bearer = HTTPBearer(auto_error=False)
+ROOT = Path(__file__).resolve().parents[1]
 # Equal-cost password verification for unknown users.
 DUMMY_HASH = hash_password(secrets.token_urlsafe(24))
 
@@ -347,6 +349,49 @@ def pay(ident:int,data:S.Payment,u=Depends(current_user),db=Depends(database)):
 def payments(limit:int=Query(50,ge=1,le=200),offset:int=Query(0,ge=0),u=Depends(current_user),db=Depends(database)):
     allow(u,'admin','registrar')
     return db.execute('SELECT * FROM payments ORDER BY paid_at DESC,id DESC LIMIT %s OFFSET %s',(limit,offset)).fetchall()
+
+
+REPORTS = {p.stem[3:]:p for p in (ROOT/'sql').glob('[0-9][0-9]_*.sql')}
+
+
+@app.get('/reports',tags=['Отчёты'])
+def reports(u=Depends(current_user)):
+    allow(u,'admin')
+    return sorted(REPORTS)
+
+
+@app.get('/reports/monthly-services',tags=['Отчёты'])
+def monthly_services(limit:int=Query(50,ge=1,le=200),offset:int=Query(0,ge=0),u=Depends(current_user),db=Depends(database)):
+    allow(u,'admin')
+    return {'refresh':db.execute('SELECT * FROM report_refresh').fetchone(),
+            'items':db.execute('SELECT m.*,s.name FROM mv_monthly_services m JOIN services s ON s.id=m.service_id '
+                               'ORDER BY month,service_id LIMIT %s OFFSET %s',(limit,offset)).fetchall()}
+
+
+@app.post('/reports/refresh',tags=['Отчёты'])
+def refresh(u=Depends(current_user),db=Depends(database)):
+    allow(u,'admin')
+    db.execute('SELECT clinic.refresh_reports()')
+    db.commit()
+    return {'ok':True}
+
+
+@app.get('/reports/{name}',tags=['Отчёты'])
+def report(name:str,from_at:datetime,to_at:datetime,limit:int=Query(50,ge=1,le=200),offset:int=Query(0,ge=0),
+           u=Depends(current_user),db=Depends(database)):
+    allow(u,'admin')
+    check_period(from_at,to_at)
+    if name not in REPORTS:
+        raise HTTPException(404,'Отчёт не найден')
+    return db.execute(REPORTS[name].read_text(),{'from':from_at,'to':to_at,'limit':limit,'offset':offset}).fetchall()
+
+
+@app.get('/audit',tags=['Аудит'])
+def audit(entity_type:str,entity_id:int,limit:int=Query(50,ge=1,le=200),offset:int=Query(0,ge=0),
+          u=Depends(current_user),db=Depends(database)):
+    allow(u,'admin')
+    return db.execute('SELECT * FROM audit_log WHERE entity_type=%s AND entity_id=%s '
+                      'ORDER BY changed_at DESC,id DESC LIMIT %s OFFSET %s',(entity_type,entity_id,limit,offset)).fetchall()
 
 
 @app.get('/ui/options', tags=['Интерфейс'])
