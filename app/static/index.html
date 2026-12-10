@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#17685b">
+  <title>Клиника — рабочее пространство</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script defer src="/assets/app.js"></script>
+</head>
+<body>
+  <section id="login-screen" class="login-screen">
+    <div class="login-story">
+      <div class="brand brand-light"><span class="brand-mark" aria-hidden="true">+</span><span>Клиника</span></div>
+      <div class="story-copy"><span class="eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО СОТРУДНИКОВ</span><h1>Всё для приёма.<br>В одном месте.</h1><p>Пациенты, расписание, медицинские записи и расчёты — от записи до завершённого посещения.</p><div class="story-flow"><span>Запись</span><span aria-hidden="true">→</span><span>Приём</span><span aria-hidden="true">→</span><span>Оплата</span></div></div>
+      <div class="story-bottom">Информационная медицинская система</div>
+    </div>
+    <div class="login-panel"><form id="login-form" class="login-card">
+      <span class="eyebrow">ДОБРО ПОЖАЛОВАТЬ</span><h2>Вход в систему</h2><p class="muted">Войдите под своей учётной записью сотрудника.</p>
+      <label>Логин<input name="login" autocomplete="username" required maxlength="100" placeholder="Введите логин"></label>
+      <label>Пароль<input name="password" type="password" autocomplete="current-password" required maxlength="1024" placeholder="Введите пароль"></label>
+      <p id="login-error" class="error-box" role="alert" hidden></p>
+      <button class="primary wide" type="submit">Войти в рабочее пространство <span aria-hidden="true">→</span></button>
+      <p class="login-note">Доступ предоставляется администратором клиники.</p>
+    </form></div>
+  </section>
+
+  <div id="workspace" class="workspace" hidden>
+    <aside class="sidebar">
+      <a href="#schedule" class="brand"><span class="brand-mark" aria-hidden="true">+</span><span>Клиника<small>Рабочее пространство</small></span></a>
+      <p class="nav-caption">РАБОТА КЛИНИКИ</p>
+      <nav id="navigation" aria-label="Разделы">
+        <button data-page="schedule"><span aria-hidden="true">▦</span> Расписание</button>
+        <button data-page="patients" data-roles="admin,registrar"><span aria-hidden="true">♙</span> Пациенты</button>
+        <button data-page="visits"><span aria-hidden="true">☷</span> Приёмы</button>
+        <button data-page="invoices" data-roles="admin,registrar"><span aria-hidden="true">▤</span> Счета и оплата</button>
+        <button data-page="reports" data-roles="admin"><span aria-hidden="true">▥</span> Отчёты</button>
+      </nav>
+      <div class="sidebar-bottom"><span class="status-dot"></span> Единая база клиники<small>Время в интерфейсе — московское</small><a href="/docs" target="_blank" rel="noopener">Документация API ↗</a></div>
+    </aside>
+    <main class="main">
+      <header class="topbar"><span id="header-date"></span><div class="user-info"><span class="avatar" id="avatar"></span><span><strong id="user-name"></strong><small id="user-role"></small></span><button id="logout" class="quiet">Выйти</button></div></header>
+      <div class="page-heading"><div><span class="eyebrow">КЛИНИКА / <span id="breadcrumb"></span></span><h1 id="page-title"></h1><p id="page-description" class="muted"></p></div><div id="page-actions"></div></div>
+      <p id="page-error" class="error-box" role="alert" hidden></p>
+      <section id="page-content" aria-live="polite"></section>
+    </main>
+  </div>
+  <dialog id="modal" aria-labelledby="modal-title"><div class="modal-head"><h2 id="modal-title"></h2><button id="modal-close" class="icon-button" aria-label="Закрыть">×</button></div><p id="modal-error" class="error-box" role="alert" hidden></p><div id="modal-content"></div></dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>
