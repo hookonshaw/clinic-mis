@@ -3,8 +3,9 @@ from pathlib import Path
 import secrets
 from typing import get_args
 from fastapi import Depends, FastAPI, HTTPException, Query
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.staticfiles import StaticFiles
 from pydantic import create_model
 import psycopg2 as psycopg
 from psycopg2 import sql
@@ -392,6 +393,15 @@ def audit(entity_type:str,entity_id:int,limit:int=Query(50,ge=1,le=200),offset:i
     allow(u,'admin')
     return db.execute('SELECT * FROM audit_log WHERE entity_type=%s AND entity_id=%s '
                       'ORDER BY changed_at DESC,id DESC LIMIT %s OFFSET %s',(entity_type,entity_id,limit,offset)).fetchall()
+
+
+# Static workspace shares the API origin; no separate frontend server is required.
+app.mount('/assets', StaticFiles(directory=ROOT / 'app' / 'static'), name='assets')
+
+
+@app.get('/', include_in_schema=False)
+def workspace():
+    return FileResponse(ROOT / 'app' / 'static' / 'index.html', headers={'Cache-Control': 'no-cache'})
 
 
 @app.get('/ui/options', tags=['Интерфейс'])
